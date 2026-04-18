@@ -118,7 +118,18 @@ function Dashboard() {
   const [feedCollapsed, setFeedCollapsed] = useState(false);
   const [observabilityOpen, setObservabilityOpen] = useState(false);
   const { agents, setAgents, loading: agentsLoading } = useAgents();
-  const { kanban, loading: tasksLoading, moveTask, setTasks, loadMoreCompleted, completedLoadingMore, completedHasMore } = useTasks();
+  const { 
+    kanban, 
+    loading: tasksLoading, 
+    moveTask, 
+    setTasks, 
+    loadMoreCompleted, 
+    completedLoadingMore, 
+    completedHasMore,
+    movingTaskId,
+    moveTaskError,
+    clearMoveError
+  } = useTasks();
   const { messages, loading: messagesLoading, addMessage, loadMore: loadMoreMessages, loadingMore: messagesLoadingMore, hasMore: messagesHasMore } = useMessages();
   const { data: opsData, loading: opsLoading } = useOpsObservability();
 
@@ -195,6 +206,9 @@ function Dashboard() {
               loadMoreCompleted={loadMoreCompleted}
               completedLoadingMore={completedLoadingMore}
               completedHasMore={completedHasMore}
+              movingTaskId={movingTaskId}
+              moveTaskError={moveTaskError}
+              onClearMoveError={clearMoveError}
             />
           </div>
         </section>
@@ -232,6 +246,9 @@ function Dashboard() {
                 loadMoreCompleted={loadMoreCompleted}
                 completedLoadingMore={completedLoadingMore}
                 completedHasMore={completedHasMore}
+                movingTaskId={movingTaskId}
+                moveTaskError={moveTaskError}
+                onClearMoveError={clearMoveError}
               />
             </div>
           </div>
