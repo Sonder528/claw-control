@@ -105,6 +105,14 @@ function deserializeRow(row) {
     }
   }
   
+  if (typeof deserialized.attachments === 'string') {
+    try {
+      deserialized.attachments = JSON.parse(deserialized.attachments);
+    } catch {
+      deserialized.attachments = [];
+    }
+  }
+  
   return deserialized;
 }
 
