@@ -225,6 +225,54 @@ function broadcast(event, data) {
   clients.forEach(res => res.write(payload));
 }
 
+/**
+ * Status display names for activity messages.
+ */
+const STATUS_DISPLAY_NAMES = {
+  'backlog': 'Backlog',
+  'todo': 'To Do',
+  'in_progress': 'In Progress',
+  'review': 'Review',
+  'completed': 'Completed'
+};
+
+/**
+ * Creates an activity message when a task's status changes.
+ * @param {object} task - The updated task object
+ * @param {string} oldStatus - The previous status
+ * @param {string} newStatus - The new status
+ * @returns {Promise<object|null>} The created message or null if failed
+ */
+async function createStatusChangeMessage(task, oldStatus, newStatus) {
+  try {
+    const oldStatusName = STATUS_DISPLAY_NAMES[oldStatus] || oldStatus;
+    const newStatusName = STATUS_DISPLAY_NAMES[newStatus] || newStatus;
+    const taskTitle = task.title || 'Untitled task';
+    
+    const message = `Task "${taskTitle}" moved from ${oldStatusName} to ${newStatusName}`;
+    
+    const nowFn = dbAdapter.isSQLite() ? "datetime('now')" : 'NOW()';
+    
+    const { rows } = await dbAdapter.query(
+      `INSERT INTO agent_messages (agent_id, message, created_at) 
+       VALUES (${param(1)}, ${param(2)}, ${nowFn}) 
+       RETURNING *`,
+      [null, message]
+    );
+    
+    if (rows.length > 0) {
+      const msg = rows[0];
+      const broadcastMsg = { ...msg, agent_name: null, mentioned_agent_ids: [] };
+      broadcast('message-created', broadcastMsg);
+      dispatchWebhook('message-created', broadcastMsg);
+      return msg;
+    }
+  } catch (err) {
+    fastify.log.error(err, 'Failed to create status change message');
+  }
+  return null;
+}
+
 const orchestrator = createOrchestratorService({
   dbAdapter,
   fastify,
@@ -771,6 +819,17 @@ fastify.put('/api/tasks/:id', {
   const attachmentsValue = attachments !== undefined && dbAdapter.isSQLite() ? JSON.stringify(attachments) : attachments;
   const nowFn = dbAdapter.isSQLite() ? "datetime('now')" : 'NOW()';
 
+  let oldStatus = null;
+  if (status !== undefined) {
+    const { rows: existingRows } = await dbAdapter.query(
+      `SELECT status FROM tasks WHERE id = ${param(1)}`,
+      [id]
+    );
+    if (existingRows.length > 0) {
+      oldStatus = existingRows[0].status;
+    }
+  }
+
   const { rows } = await dbAdapter.query(
     `UPDATE tasks 
      SET title = COALESCE(${param(1)}, title),
@@ -820,6 +879,11 @@ fastify.put('/api/tasks/:id', {
   const task = rows[0];
   broadcast('task-updated', task);
   dispatchWebhook('task-updated', task);
+
+  if (oldStatus !== null && oldStatus !== task.status) {
+    await createStatusChangeMessage(task, oldStatus, task.status);
+  }
+
   return task;
 });
 

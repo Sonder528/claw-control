@@ -17,7 +17,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Inbox, ListTodo, Eye, CheckCircle2, GripVertical, Clock, Play, Loader2, Package } from 'lucide-react';
+import { Inbox, ListTodo, Eye, CheckCircle2, GripVertical, Clock, Play, Loader2, Package, X, AlertCircle } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
 import type { Task, KanbanData, TaskStatus, Agent } from '../types';
 import { TaskDetailModal } from './TaskDetailModal';
@@ -90,6 +90,10 @@ interface KanbanBoardProps {
   loadMoreCompleted?: () => void;
   completedLoadingMore?: boolean;
   completedHasMore?: boolean;
+  // Task move state
+  movingTaskId?: string | null;
+  moveTaskError?: string | null;
+  onClearMoveError?: () => void;
 }
 
 const columnConfig: Record<TaskStatus, { title: string; icon: typeof Inbox; color: string }> = {
@@ -104,10 +108,11 @@ interface TaskCardProps {
   task: Task;
   agents: Agent[];
   isDragging?: boolean;
+  isMoving?: boolean;
   onClick?: () => void;
 }
 
-function TaskCard({ task, agents, isDragging, onClick }: TaskCardProps) {
+function TaskCard({ task, agents, isDragging, isMoving, onClick }: TaskCardProps) {
   const agent = agents.find(a => a.id === task.agentId);
   const statusStyle = statusColors[task.status];
   const relativeTime = getRelativeTime(task.updatedAt || task.createdAt);
@@ -124,8 +129,15 @@ function TaskCard({ task, agents, isDragging, onClick }: TaskCardProps) {
           ? 'shadow-lg shadow-accent-primary/20 scale-[1.02] border-accent-primary/30' 
           : `hover:border-white/10 ${statusStyle.glow} active:scale-[0.98] cursor-pointer`
         }
+        ${isMoving ? 'opacity-60 pointer-events-none' : ''}
       `}
     >
+      {isMoving && (
+        <div className="absolute inset-0 flex items-center justify-center bg-claw-surface/50 rounded-xl backdrop-blur-sm z-10">
+          <Loader2 className="w-6 h-6 text-accent-primary animate-spin" />
+        </div>
+      )}
+
       {/* Drag Handle */}
       <div className="absolute top-3 right-3 opacity-40 sm:opacity-0 sm:group-hover:opacity-60 transition-opacity">
         <GripVertical className="w-4 h-4 text-accent-muted cursor-grab active:cursor-grabbing" />
@@ -231,9 +243,10 @@ interface SortableTaskProps {
   task: Task;
   agents: Agent[];
   onTaskClick?: (task: Task) => void;
+  isMoving?: boolean;
 }
 
-function SortableTask({ task, agents, onTaskClick }: SortableTaskProps) {
+function SortableTask({ task, agents, onTaskClick, isMoving }: SortableTaskProps) {
   const hasDragged = useRef(false);
   
   const {
@@ -261,8 +274,8 @@ function SortableTask({ task, agents, onTaskClick }: SortableTaskProps) {
   };
 
   const handleClick = () => {
-    // Only trigger click if we didn't drag
-    if (!hasDragged.current && onTaskClick) {
+    // Only trigger click if we didn't drag and not moving
+    if (!hasDragged.current && !isMoving && onTaskClick) {
       onTaskClick(task);
     }
   };
@@ -276,7 +289,7 @@ function SortableTask({ task, agents, onTaskClick }: SortableTaskProps) {
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
     >
-      <TaskCard task={task} agents={agents} onClick={handleClick} />
+      <TaskCard task={task} agents={agents} onClick={handleClick} isMoving={isMoving} />
     </div>
   );
 }
@@ -290,9 +303,11 @@ interface KanbanColumnProps {
   onLoadMore?: () => void;
   loadingMore?: boolean;
   hasMore?: boolean;
+  // Task move state
+  movingTaskId?: string | null;
 }
 
-function KanbanColumn({ status, tasks, agents, onTaskClick, onLoadMore, loadingMore, hasMore }: KanbanColumnProps) {
+function KanbanColumn({ status, tasks, agents, onTaskClick, onLoadMore, loadingMore, hasMore, movingTaskId }: KanbanColumnProps) {
   const config = columnConfig[status];
   const Icon = config.icon;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -348,7 +363,13 @@ function KanbanColumn({ status, tasks, agents, onTaskClick, onLoadMore, loadingM
       >
         <SortableContext items={tasks.map(t => t.id)} strategy={verticalListSortingStrategy}>
           {tasks.map(task => (
-            <SortableTask key={task.id} task={task} agents={agents} onTaskClick={onTaskClick} />
+            <SortableTask 
+              key={task.id} 
+              task={task} 
+              agents={agents} 
+              onTaskClick={onTaskClick}
+              isMoving={movingTaskId === task.id}
+            />
           ))}
         </SortableContext>
         {tasks.length === 0 && (
@@ -406,6 +427,9 @@ export function KanbanBoard({
   loadMoreCompleted,
   completedLoadingMore,
   completedHasMore,
+  movingTaskId,
+  moveTaskError,
+  onClearMoveError,
 }: KanbanBoardProps) {
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
@@ -472,36 +496,55 @@ export function KanbanBoard({
   }
 
   return (
-    <div className="h-full p-3 sm:p-4 overflow-hidden">
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCorners}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-      >
-        <div className="flex gap-3 sm:gap-4 h-full overflow-x-auto snap-x snap-mandatory pb-2 scrollbar-thin">
-          {columns.map(status => (
-            <KanbanColumn
-              key={status}
-              status={status}
-              tasks={[...kanban[status]].sort((a, b) => 
-                new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-              )}
-              agents={agents}
-              onTaskClick={handleTaskClick}
-              // Pass pagination props only for completed column
-              onLoadMore={status === 'completed' ? loadMoreCompleted : undefined}
-              loadingMore={status === 'completed' ? completedLoadingMore : undefined}
-              hasMore={status === 'completed' ? completedHasMore : undefined}
-            />
-          ))}
+    <div className="h-full p-3 sm:p-4 overflow-hidden flex flex-col">
+      {moveTaskError && (
+        <div className="mb-3 p-3 rounded-lg bg-accent-danger/10 border border-accent-danger/30 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-hidden">
+            <AlertCircle className="w-4 h-4 text-accent-danger flex-shrink-0" />
+            <span className="text-sm text-accent-danger truncate">{moveTaskError}</span>
+          </div>
+          <button
+            onClick={onClearMoveError}
+            className="p-1 rounded hover:bg-accent-danger/20 transition-colors flex-shrink-0"
+          >
+            <X className="w-4 h-4 text-accent-danger" />
+          </button>
         </div>
-        <DragOverlay>
-          {activeTask && (
-            <TaskCard task={activeTask} agents={agents} isDragging />
-          )}
-        </DragOverlay>
-      </DndContext>
+      )}
+      
+      <div className="flex-1 overflow-hidden">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          <div className="flex gap-3 sm:gap-4 h-full overflow-x-auto snap-x snap-mandatory pb-2 scrollbar-thin">
+            {columns.map(status => (
+              <KanbanColumn
+                key={status}
+                status={status}
+                tasks={[...kanban[status]].sort((a, b) => 
+                  new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+                )}
+                agents={agents}
+                onTaskClick={handleTaskClick}
+                // Pass pagination props only for completed column
+                onLoadMore={status === 'completed' ? loadMoreCompleted : undefined}
+                loadingMore={status === 'completed' ? completedLoadingMore : undefined}
+                hasMore={status === 'completed' ? completedHasMore : undefined}
+                // Pass move state
+                movingTaskId={movingTaskId}
+              />
+            ))}
+          </div>
+          <DragOverlay>
+            {activeTask && (
+              <TaskCard task={activeTask} agents={agents} isDragging />
+            )}
+          </DragOverlay>
+        </DndContext>
+      </div>
 
       {/* Task Detail Modal */}
       <TaskDetailModal

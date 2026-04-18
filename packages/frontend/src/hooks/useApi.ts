@@ -431,6 +431,10 @@ export function useTasks() {
   const [completedOffset, setCompletedOffset] = useState(0);
   const [completedHasMore, setCompletedHasMore] = useState(true);
   const [completedLoadingMore, setCompletedLoadingMore] = useState(false);
+  
+  // Task move state
+  const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
+  const [moveTaskError, setMoveTaskError] = useState<string | null>(null);
 
   const fetchTasks = useCallback(async () => {
     try {
@@ -527,21 +531,55 @@ export function useTasks() {
    * Updates local state optimistically and syncs with API.
    */
   const moveTask = useCallback(async (taskId: string, newStatus: TaskStatus) => {
+    const originalTask = tasks.find(t => t.id === taskId);
+    if (!originalTask) return;
+    
+    const originalStatus = originalTask.status;
+    if (originalStatus === newStatus) return;
+    
+    setMovingTaskId(taskId);
+    setMoveTaskError(null);
+    
     setTasks(prev => prev.map(t => 
       t.id === taskId ? { ...t, status: newStatus } : t
     ));
     
     try {
-      await fetch(`${API_BASE}/api/tasks/${taskId}`, {
-        method: 'PATCH',
+      const response = await fetch(`${API_BASE}/api/tasks/${taskId}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ status: newStatus }),
       });
-    } catch {
-      // Revert on error by refetching
-      fetchTasks();
+      
+      if (!response.ok) {
+        let errorMessage = 'Failed to update task';
+        try {
+          const errorData = await response.json();
+          errorMessage = errorData.error || errorMessage;
+        } catch {
+          errorMessage = `Server error: ${response.status} ${response.statusText}`;
+        }
+        throw new Error(errorMessage);
+      }
+      
+      const updatedTaskData = await response.json();
+      const updatedTask = transformTask(updatedTaskData);
+      
+      setTasks(prev => prev.map(t => 
+        t.id === taskId ? updatedTask : t
+      ));
+      
+      setMoveTaskError(null);
+    } catch (err) {
+      setTasks(prev => prev.map(t => 
+        t.id === taskId ? { ...t, status: originalStatus } : t
+      ));
+      
+      setMoveTaskError(err instanceof Error ? err.message : 'Failed to move task');
+    } finally {
+      setMovingTaskId(null);
     }
-  }, [fetchTasks]);
+  }, [tasks, fetchTasks]);
 
   return { 
     tasks, 
@@ -555,6 +593,10 @@ export function useTasks() {
     loadMoreCompleted,
     completedLoadingMore,
     completedHasMore,
+    // Task move state
+    movingTaskId,
+    moveTaskError,
+    clearMoveError: useCallback(() => setMoveTaskError(null), []),
   };
 }
 
