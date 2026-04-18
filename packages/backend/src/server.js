@@ -610,6 +610,9 @@ fastify.post('/api/tasks', {
 
   const tagsValue = dbAdapter.isSQLite() ? JSON.stringify(tags) : tags;
   const attachmentsValue = dbAdapter.isSQLite() ? JSON.stringify(attachments) : attachments;
+  const requiresApprovalValue = dbAdapter.isSQLite() 
+    ? (requires_approval ? 1 : 0) 
+    : requires_approval;
 
   try {
     const { rows } = await dbAdapter.query(
@@ -642,7 +645,7 @@ fastify.post('/api/tasks', {
         status,
         tagsValue,
         agent_id || null,
-        requires_approval ?? false,
+        requiresApprovalValue,
         attachmentsValue,
         spawn_session_id || null,
         spawn_run_id || null,
